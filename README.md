@@ -1,101 +1,91 @@
 <div align="center">
-    <h1>my Debug Video<sup>TV</sup></h1>
-
-
-![GitHub Repo stars](https://img.shields.io/github/stars/mytv-android/myDV)
-![GitHub all releases](https://img.shields.io/github/downloads/mytv-android/myDV/total)
-[![Android Sdk Require](https://img.shields.io/badge/Android-6.0%2B-informational?logo=android)](https://apilevels.com/#:~:text=Jetpack%20Compose%20requires%20a%20minSdk%20of%2023%20or%20higher)
-[![GitHub](https://img.shields.io/github/license/mytv-android/myDV)](https://github.com/mytv-android/myDV)
-
-</div>
-<div  align="center">
-    <img src="./img/banner.png" alt="myDV" width="100%"/>
-    <p>卡是正常的，保持深呼吸</p>
+    <h1>myDV · 酷开 / 创维低端机优化版</h1>
+    <p>基于 <a href="https://github.com/mytv-android/myDV">mytv-android/myDV</a> 2.5.64，针对 1GB RAM 酷开 / 创维 Android TV 的低内存定制分支</p>
+    <img src="https://img.shields.io/badge/Android-6.0%2B-informational?logo=android" alt="Android 6.0+"/>
+    <img src="https://img.shields.io/badge/ABI-armeabi--v7a-orange" alt="armeabi-v7a"/>
+    <img src="https://img.shields.io/badge/base-2.5.64-blue" alt="base 2.5.64"/>
+    <img src="https://img.shields.io/badge/RAM-1GB%20optimized-green" alt="1GB optimized"/>
 </div>
 
-## 宣传视频
+> 上游原版请在 [Releases](https://github.com/jicnn/myDV-coocaa/Releases) 下载；本分支只改内存行为与更新源，功能与界面与上游一致。
 
-<p align="center">
-  <a href="https://youtu.be/yeTvMUA5-0k">
-    <img src="https://i.ytimg.com/vi/yeTvMUA5-0k/maxresdefault.jpg" alt="myDV 2.4 宣传视频" width="640" style="border-radius: 16px;">
-  </a>
-</p>
+## 为什么需要这个版本
 
-## 界面
+上游 `2.5.64` 在我们的酷开 / 创维 1GB 内存电视上出现「一打开就闪退回桌面」，实测结论如下：
 
-以下截图来自 Android 模拟器实拍，同一版本 `2.3.45`，覆盖手机、平板、电视、折叠屏与双面屏五种形态。
+| 项目 | 实测结果 |
+|---|---|
+| 设备 | 创维 / 酷开 `1AA81_P3H`（`T963` / `t5fl`），Android 9，32 位 `armv7l`，**1GB RAM**，UI 1280×720，4K 面板视频直通 |
+| 现象 | 启动后约 3~9 秒被踢回桌面；无 Java 崩溃栈、无 tombstone、无 DropBox 记录 |
+| 退出方式 | `Zygote: Process ... exited due to signal (9)` → `ActivityManager: Process com.github.mytv.dv has died: fore TOP` |
+| 内核证据 | `lowmemorykiller: Killing '.github.mytv.dv', adj 0, to free 679880kB / 705392kB ... Foreground task killed` |
+| 内存曲线 | RSS 3 秒内由 ~50MB 冲到 **683MB**（清空 187MB 缓存后仍达 **645MB**），MemAvailable 跌至 8MB |
+| 排除项 | 不是代码崩溃，也不是投屏服务 / 应用商店 / movieplatform 抢内存；已排除 `largeHeap`、调 `oom_score_adj`（本来就是 adj=0）等无效手段 |
 
-<table>
-  <tr>
-    <td align="center"><img src="screenshots/phone.png" height="430" alt="myDV 手机"/><br/><sub>手机 · 1080×2400</sub></td>
-  </tr>
-</table>
+相关排查记录与证据包见 [上游 Issues](https://github.com/mytv-android/myDV/issues)。
 
-<table>
-  <tr>
-    <td align="center" width="50%"><img src="screenshots/fold.png" width="430" alt="myDV 折叠屏"/><br/><sub>折叠屏 · 2208×1840</sub></td>
-    <td align="center" width="50%"><img src="screenshots/dualscreen.png" width="520" alt="myDV 双面屏"/><br/><sub>双面屏 · 2784×1800</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="screenshots/tablet.png" width="380" alt="myDV 平板"/><br/><sub>平板 · 2560×1600</sub></td>
-    <td align="center"><img src="screenshots/tv.png" width="430" alt="myDV 电视"/><br/><sub>电视 · 1920×1080</sub></td>
-  </tr>
-</table>
+## 本分支做了哪些优化
 
-## 使用教程
+在原 APK 基础上做 **6 处 smali 级精确改动**，Manifest、资源、`assets/*.js`、`.so` 全部字节级保留，不开 `largeHeap`、不精简业务功能：
 
-### 下载
+| # | 模块 | 改动 | 目的 |
+|---|---|---|---|
+| 1 | ExoPlayer 缓冲 | `setBufferDurationsMs` 起播 1000→500ms、重缓冲 2000→1000ms、最小缓冲 50000→30000ms | 降低首屏播放预分配 |
+| 2 | 视频预缓存 | `video-start-prefetch`（首屏 2MB `CacheWriter`）直接返回 | 取消首屏静默期的额外内存分配 |
+| 3 | 缓存上限 | 默认 `cache_limit` 128MB→64MB（指向已有 `MB_64` 枚举，设置里仍可手动选 128MB 及以上） | 降低磁盘缓存与 `video-media` SimpleCache 水位 |
+| 4 | Coil3 图片内存 | 显式 `MemoryCache.Builder.maxSizeBytes(12MB)` | 原默认按 `memoryClass` 约 29~38MB，压到 12MB，抑制首页卡片/封面并发解码峰值 |
+| 5 | 更新检查 API | `api.github.com/repos/mytv-android/myDV/releases/latest` → `api.github.com/repos/jicnn/myDV-coocaa/releases/latest` | 跟随本分支 Release 更新 |
+| 6 | 项目地址入口 | 关于页 / 项目地址 → `https://github.com/jicnn/myDV-coocaa/Releases` | 指向本分支发布页 |
 
-通过右侧release进行下载
+> 说明：QuickJS 双 Context 合并、低内存设备关闭动图解码等更进一步的改动未纳入第一版，避免影响签名与兼容性；后续视实测结果再决定。
 
-- **配套插件**：如果需要在电脑端一键推送 Cookie 到电视，可在仓库下载配套浏览器插件 [myDV-cookie-pusher-v1.0.zip](./myDV-cookie-pusher-v1.0.zip)（解压后在 Chrome / Edge 扩展管理中以开发者模式加载扩展即可）。
+## 下载与安装
 
-### 安装
+1. 从 [Releases](https://github.com/jicnn/myDV-coocaa/Releases) 下载 `armeabi-v7a` APK（约 13.8MB）。
+2. **本分支使用独立签名（`lite.keystore`），与上游官方签名不同，无法直接覆盖安装官方版**。需先卸载原版再安装：
+   ```bash
+   adb connect <电视IP>:5555
+   adb -s <电视IP>:5555 uninstall com.github.mytv.dv
+   adb -s <电视IP>:5555 install -r myDV-coocaa.apk
+   ```
+   卸载会清除登录态与设置，安装后需重新填写 Cookie。
+3. 后续升级本分支时，直接覆盖安装即可（前提是 Release 里的 APK 保持同一签名）。
+4. 需要回退上游原版时，同样先卸载本分支，再装官方 APK。
 
-可以使用我们的姊妹项目[mytv-android](https://github.com/mytv-android/mytv-android)来安装（但你需要先安装它）
+### Cookie 填写
 
-另外推荐使用[易用TV助手](https://github.com/pangtugg/easytv-partner)来管理和查看有关配置教程
+如需登录，在设置中填写 Cookie：登录网页端 <https://www.douyin.com>，用 Chrome 插件（如 [Cookie Editor](https://chromewebstore.google.com/detail/cookie-editor/hlkenndednhfkekhgcdicdfddnkalmdm)）导出 **Header String** 格式的完整 Cookie 后粘贴。不要在控制台用 `document.cookie` 获取，会漏掉敏感字段。也可使用本仓库的 [myDV-cookie-pusher-v1.0.zip](./myDV-cookie-pusher-v1.0.zip) 浏览器插件一键推送到电视。
 
-### Cookie填写
-
-- 如需登录，需要在设置中填写Cookie，这需要在网页端中获取。你需要登录网页端（https://www.douyin.com ），并使用Chrome插件（例如https://chromewebstore.google.com/detail/cookie-editor/hlkenndednhfkekhgcdicdfddnkalmdm ），并从插件复制登录后的所有Cookie（就举例的插件而言，点击插件，点击右下角的Export，选择以“Header String”格式导出，图文并茂教程可以参考这里的第一步和第二步https://support-orig.hubstudio.cn/7794/e1fd ）.
-- 不要在控制台使用``document.cookie``来获取，因为一些敏感Cookie不能被此方式获取到.
-- 如果以上信息未能帮助到你，你还可以参考https://github.com/mytv-android/myDV/issues/25
+更多填写帮助见上游 [issue #25](https://github.com/mytv-android/myDV/issues/25)。
 
 ### 操作方式
 
-~~按到哪儿算哪儿吧~~
+- 上下左右键移动焦点，返回键打开导航栏
+- 视频页左键 / 屏幕左侧显示推荐面板，右键 / 屏幕右侧显示进度条，继续按左右键快进快退
+- 确认键 / 点击中间暂停或播放
+- 连续按两次返回键退出应用
 
-- 上下左右键移动焦点
-- 返回键打开导航栏
-- 在视频页使用左键/点击屏幕左部分显示视频推荐面板，右键/点击屏幕右部分显示进度条，继续点击左键或右键快进/快退视频
-- 使用确认键/点击中间部分屏幕以暂停/播放视频
-- 支持手势向左向右拖拽以快退/快进
-- 连续按两次退出以退出应用
+## 验证是否再被 LMK 杀掉
 
-### 卸载
+安装后冷启动，采样 20 秒内存与内核日志：
 
-请在安装后24小时内卸载，因为这个项目不是用来在TV上刷视频的，只是告诉你AI写的代码有多厉害。
+```bash
+adb -s <电视IP>:5555 shell "logcat -c; am start -n com.github.mytv.dv/.MainActivity"
+for i in $(seq 1 20); do
+  adb -s <电视IP>:5555 shell "ps -A -o RSS,NAME | grep -i mytv | head -1; grep MemAvailable /proc/meminfo"
+  sleep 0.6
+done
+adb -s <电视IP>:5555 shell "dmesg | grep -A3 'lowmemorykiller: Killing' | tail -12"
+```
 
+对照原版：峰值 683MB / 645MB 且必现 `Foreground task killed`。**峰值明显低于原版且无 `lowmemorykiller: Killing` 即为改善**。若仍被杀，请附带上述采样与脱敏后的 `dmesg` 提 issue（注意：创维系统 SDK 会在 logcat 中打印账号手机号与 token，提交前务必脱敏，不要上传完整 logcat）。
 
-## 信息获取
+## 已知限制
 
-可以来这个群里玩，虽然它是隔壁项目的群（懒得建新的了）
+- 仅面向 **1GB 内存、32 位 ARM** 的低端电视优化；内存充裕的设备请用上游原版。
+- 应用内自动更新指向本仓库 Releases，Release 的 tag 需高于当前版本（如 `V2.5.65`），且 APK 必须用同一把 `lite.keystore` 重签，否则系统拒绝覆盖安装。
+- 上游每隔几天更新；本分支以「跟随主要功能、延长单版本适用时间」为原则，不逐版同步纯 UI 改动。
 
-<div align="center">
-    <img src="./img/QRCode.png" width="48%"/>
-</div>
+## 致谢与许可
 
-## Star History
-
-<a href="https://www.star-history.com/?repos=mytv-android%2Fmydv&type=date&legend=bottom-right">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=mytv-android/mydv&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=mytv-android/mydv&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=mytv-android/mydv&type=date&legend=bottom-right" />
- </picture>
-</a>
-
-## 著作权、许可证声明和致谢
-
-- AI写的代码，也不知道它都抄了谁的代码，在此一并感谢了！
+基于 [mytv-android/myDV](https://github.com/mytv-android/myDV) 修改，遵循上游原有的开源许可证（见 [LICENSE](./LICENSE)）。感谢上游作者与社区。
