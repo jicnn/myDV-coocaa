@@ -26,7 +26,7 @@
 
 ## 本分支做了哪些优化
 
-在原 APK 基础上做 **6 处 smali 级精确改动**，Manifest、资源、`assets/*.js`、`.so` 全部字节级保留，不开 `largeHeap`、不精简业务功能：
+在原 APK 基础上做 **两轮共 13 项 smali 级精确改动**（第一轮 6 项 + 第二轮 7 项），Manifest、资源、`assets/*.js`、`.so` 全部字节级保留，不开 `largeHeap`、不精简业务功能：
 
 | # | 模块 | 改动 | 目的 |
 |---|---|---|---|
@@ -37,7 +37,23 @@
 | 5 | 更新检查 API | `api.github.com/repos/mytv-android/myDV/releases/latest` → `api.github.com/repos/jicnn/myDV-coocaa/releases/latest` | 跟随本分支 Release 更新 |
 | 6 | 项目地址入口 | 关于页 / 项目地址 → `https://github.com/jicnn/myDV-coocaa/Releases` | 指向本分支发布页 |
 
-> 说明：QuickJS 双 Context 合并、低内存设备关闭动图解码等更进一步的改动未纳入第一版，避免影响签名与兼容性；后续视实测结果再决定。
+> 说明：第一轮只覆盖了启动与播放链路，实测点击首页「推荐」刷新时仍会冲到约 490MB 并被 LMK 杀掉，因此追加了第二轮首页刷新专项优化。
+
+### 第二轮：首页推荐刷新专项（2026-12-24）
+
+| # | 模块 | 改动 | 目的 |
+|---|---|---|---|
+| 7 | 图片解码并发 | Coil3 `BitmapFactoryDecoder` 并行度 4→2 | 降低多张大图同时解码的瞬时峰值 |
+| 8 | 图片解码格式 | JPEG 强制 RGB_565（跳过 `allowRgb565` 判断） | 每像素 4B→2B，封面解码内存减半 |
+| 9 | 图片解码尺寸 | `ImageLoader.Builder.maxBitmapSize(512, 512)` | 限制首页大图解码后的 bitmap 尺寸 |
+| 10 | 图片内存缓存 | `maxSizeBytes` 12MB→8MB | 进一步压缩常驻缓存 |
+| 11 | 网络并发 | 图片 Client 与 API Client 两处 OkHttp `Dispatcher`：总并发 6、单主机 2 | 控制刷新时接口与封面的并发请求数 |
+| 12 | 首页推荐条数 | `j76` 首页 feed 单页条数上限 8（offset 同步按钳制后的值） | 减少一次性返回的 JSON/对象树与卡片数量 |
+| 13 | QuickJS | `QuickJSContext.create()` 后 `setMemoryLimit(64MB)`、`setMaxStackSize(512KB)` | 给脚本运行时设硬上限，避免解析异常数据时无界增长 |
+
+实测（1GB 创维电视）：首屏 RSS ~160MB / PSS 72MB；两次点抽屉「推荐」刷新峰值 RSS 约 465–495MB，1–6 秒回落至 80–120MB，未再闪退；期间 LMK 仅回收低优先级后台 `id.ext.services`、`id.defcontainer`，myDV 前台存活。功能取舍：首页单次推荐条数约减半、封面图默认 RGB_565（肉眼基本无差，个别渐变图可能略有色带）。
+
+> 说明：第二轮补丁已并入同一个 Release 资产 `myDV-2.5.64-coocaa-lowmem.apk`，版本号保持 `2.5.64`（versionCode 64），未新增版本；后续修订继续覆盖同一资产。
 
 ## 下载与安装
 
@@ -84,6 +100,7 @@ adb -s <电视IP>:5555 shell "dmesg | grep -A3 'lowmemorykiller: Killing' | tail
 
 - 仅面向 **1GB 内存、32 位 ARM** 的低端电视优化；内存充裕的设备请用上游原版。
 - 应用内自动更新指向本仓库 Releases，Release 的 tag 需高于当前版本（如 `V2.5.65`），且 APK 必须用同一把 `lite.keystore` 重签，否则系统拒绝覆盖安装。
+- 同版本（`V2.5.64`）修订只覆盖同一 Release 资产、不提升 tag，应用内更新检查不会提示，需要手动下载覆盖安装。
 - 上游每隔几天更新；本分支以「跟随主要功能、延长单版本适用时间」为原则，不逐版同步纯 UI 改动。
 
 ## 致谢与许可
